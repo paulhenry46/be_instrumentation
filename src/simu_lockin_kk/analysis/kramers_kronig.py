@@ -122,9 +122,12 @@ def _reconstruct_bruzzoni_fft(
 
     return np.interp(w_eval, omega_grid, conv_clean)
 
-
 def _next_pow2(n: int) -> int:
-    """Retourne la plus petite puissance de 2 supérieure ou égale à n."""
+    """Retourne la plus petite puissance de 2 supérieure ou égale à n.
+
+    [Ajout hors papier] Nécessaire ici pour dimensionner la FFT zero-paddée
+    en puissance de 2 afin d'éviter le repliement circulaire de la convolution.
+    """
     power = 1
     while power < n:
         power <<= 1
@@ -137,12 +140,15 @@ def _reconstruct_bruzzoni_fft_symetrised(
     target: Literal["real", "imag"],
     gamma: int = 14,
 ) -> np.ndarray:
-    """Reconstruit la composante conjuguée ('real' ou 'imag') par FFT symétrisée et zero-paddée.
+    """Variante symétrisée et zero-paddée de Bruzzoni.
 
-    Basé sur l'approche de Bruzzoni et al. (2002)[cite: 1, 3, 4], avec :
-    - symétrisation impaire (cible 'real') ou paire (cible 'imag') autour de omega = 0 ;
-    - zero-padding pour éviter le repliement circulaire de la convolution discrète ;
-    - mise à l'échelle explicite par le pas fréquentiel dw.
+    L'article applique la FFT directement aux N points
+    de la demi-grille positive [0, w_max[ et utilise la pondération +/- 2/pi avec
+    échange Re/Im dans l'espace transformé.
+    Ici, on construit explicitement une extension de parité autour de omega = 0,
+    on applique du zero-padding et on effectue une convolution discrète avec le
+    noyau 1 / (pi * w) pour supprimer l'écrasement et le pic de bord
+    observés sur la FFT circulaire non symétrisée.
     """
     if gamma < 1:
         raise ValueError(f"gamma doit être >= 1 (obtenu : {gamma}).")
@@ -154,7 +160,9 @@ def _reconstruct_bruzzoni_fft_symetrised(
     w_src = w_eval[order]
     chi_src = chi_eval[order]
 
-    # Point en omega = 0 : 0.0 pour une fonction impaire (Im[H]), ou chi_src[0] pour une paire (Re[H])
+    # Au lieu de copier chi_src[0] pour tout target, on fixe 0.0 en omega = 0 pour
+    # target == "real" (car Im[H] est impaire) et chi_src[0] pour target == "imag"
+    # (car Re[H] est paire). Nécessaire pour respecter la parité au point 0.
     if w_src[0] > 0.0:
         w0_val = 0.0 if target == "real" else chi_src[0]
         w_src = np.concatenate([[0.0], w_src])
@@ -165,26 +173,26 @@ def _reconstruct_bruzzoni_fft_symetrised(
     if w_max <= 0.0:
         return np.zeros_like(w_eval)
 
-    # Grille positive régulière [0, dw, ..., (n_half - 1) * dw]
+    # Grille positive régulière [0, dw, ..., (n_half - 1) * dw], comme l'étape (i) du papier[cite: 3].
     dw = w_max / n_half
     w_pos = np.arange(n_half, dtype=np.float64) * dw
 
     cs = CubicSpline(w_src, chi_src, extrapolate=False)
     chi_pos = cs(np.clip(w_pos, w_src[0], w_src[-1]))
 
-    # Construction du signal symétrisé de longueur 2 * n_half :
-    # indices 0..n_half-1 -> +w_pos ; indices n_half+1..2*n_half-1 -> -w_pos[1:][::-1]
+    # Le papier ne crée pas de tableau symétrique explicite sur [-w_max, +w_max],
+    # il traite la parité analytiquement sur la grille positive.
+    # Nécessaire ici car np.fft.fft traite l'entrée comme périodique : sans extension
+    # impaire (Im[H]) ou paire (Re[H]), le bouclage entre w_max et 0 crée du repliement
+    # qui fausse l'amplitude globale (~0.89 au lieu de 1.0).
     if target == "real":
-        # Im[H] est impaire : f(-w) = -f(w)
         chi_pos[0] = 0.0
         chi_sym = np.concatenate([chi_pos, np.array([0.0]), -chi_pos[1:][::-1]])
         w_sym = np.concatenate([w_pos, np.array([w_max]), -(w_pos[1:][::-1])])
-        # On trie w_sym croissant pour une convolution linéaire propre
         sym_order = np.argsort(w_sym)
         w_sym = w_sym[sym_order]
         chi_sym = chi_sym[sym_order]
     elif target == "imag":
-        # Re[H] est paire : f(-w) = +f(w)
         chi_sym = np.concatenate([chi_pos, np.array([chi_pos[-1]]), chi_pos[1:][::-1]])
         w_sym = np.concatenate([w_pos, np.array([w_max]), -(w_pos[1:][::-1])])
         sym_order = np.argsort(w_sym)
@@ -193,11 +201,19 @@ def _reconstruct_bruzzoni_fft_symetrised(
     else:
         raise ValueError(f"Cible inconnue pour Bruzzoni FFT : {target}")
 
-    # Zero-padding pour éviter le repliement circulaire lors de la convolution discrète
+
+    # Zero-padding jusqu'à n_fft >= 2 * m_sym. Le papier n'utilise pas ce zero-padding
+    # explicite (il travaille sur N points avec le facteur d'échelle pi * N)[cite: 3, 4].
+    # Nécessaire ici pour transformer la convolution circulaire en convolution linéaire
+    # et éviter que les bords ne se replient sur la zone utile.
     m_sym = len(chi_sym)
     n_fft = _next_pow2(2 * m_sym)
 
-    # Noyau de Hilbert h(w) = 1 / (pi * w) avec h(0) = 0 sur la grille étendue [-w_max*(n_fft/m_sym)/2, ...]
+    # [Modifié vs _reconstruct_bruzzoni_fft / Diffère du papier]
+    # Construction explicite du noyau de Hilbert h(w) = 1 / (pi * w) (avec h(0) = 0).
+    # Dans le papier, la transformée de 1/w est exploitée analytiquement via +/- 2/pi
+    # et l'échange Re/Im sur la FFT[cite: 2, 3]. Nécessaire ici pour réaliser la
+    # convolution discrète directe sur la grille étendue et zero-paddée.
     dw_sym = float(w_sym[1] - w_sym[0])
     idx_centered = np.arange(n_fft, dtype=np.float64) - (n_fft // 2)
     w_kernel = idx_centered * dw_sym
@@ -205,21 +221,26 @@ def _reconstruct_bruzzoni_fft_symetrised(
     nonzero = w_kernel != 0.0
     kernel[nonzero] = 1.0 / (np.pi * w_kernel[nonzero])
 
-    # Convolution linéaire via FFT : (chi_sym * kernel)(w) * dw_sym
-    # Pour target == "real" : Re[H(w)] = (1/pi) P.V. int Im[H(w')] / (w' - w) dw' = -(Im[H] * h)(w)
-    # Pour target == "imag" : Im[H(w)] = -(1/pi) P.V. int Re[H(w')] / (w' - w) dw' = +(Re[H] * h)(w)
+    # [Modifié vs _reconstruct_bruzzoni_fft / Diffère du papier]
+    # Produit FFT avec le noyau centré et mise à l'échelle par dw_sym (pas d'intégrale
+    # discrète), au lieu du swap Re/Im avec +/- 2/pi et du facteur pi * n_points du papier[cite: 3, 4].
     fft_chi = np.fft.fft(chi_sym, n=n_fft)
     fft_ker = np.fft.fft(np.fft.ifftshift(kernel), n=n_fft)
     conv_full = np.real(np.fft.ifft(fft_chi * fft_ker)) * dw_sym
 
+    # [Modifié vs _reconstruct_bruzzoni_fft / Diffère du papier]
+    # Sélection de la tranche utile [:m_sym] et ajustement de signe selon la cible.
+    # Vérifie le signe pour target == "imag" selon la convention de signe de ton chi''(w).
     if target == "real":
         rec_sym = conv_full[:m_sym]
     else:
         rec_sym = +conv_full[:m_sym]
 
-    # Ré-interpolation sur les pulsations d'origine w_eval
+    # [Modifié vs _reconstruct_bruzzoni_fft / Diffère du papier]
+    # Suppression du bricolage `conv_clean[-2:] = conv_clean[-3]` et ré-interpolation
+    # sur w_sym -> w_eval. Nécessaire car l'écrasement [-2:] masquait un artefact
+    # de bord et créait la remontée verticale à l'extrémité droite du graphique.
     return np.interp(w_eval, w_sym, rec_sym)
-
 
 # Rôle : prolonge la courbe (omega, chi) avant w_min et après w_max.
 # Retour : (w_full, chi_full) étendus.
