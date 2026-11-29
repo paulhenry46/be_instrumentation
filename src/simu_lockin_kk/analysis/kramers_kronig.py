@@ -8,126 +8,15 @@ Gère l'extrapolation asymptotique pour limiter l'erreur de troncature sur borne
 from typing import Literal
 import numpy as np
 from scipy.integrate import trapezoid 
-from scipy.interpolate import CubicSpline  # Interpolation spline cubique C2 pour grille uniforme
 
 from simu_lockin_kk.config import KKConfig, KKResult, SpectrumData  # Paramètres et résultats KK
-
-
-# Rôle : interpole (omega, chi) sur une grille linéaire uniforme de N = 2^gamma points.
-# Retour : (omega_grid, chi_interp) avec pas constant dw = w_max / N.
-# Pourquoi : l'algo FFT de Bruzzoni exige un pas fréquentiel constant et N = 2^gamma.
-def _interpolate_uniform_fft_grid(
-    omega: np.ndarray,
-    chi: np.ndarray,
-    gamma: int = 14,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Interpole un spectre sur une grille linéaire uniforme de taille N = 2**gamma."""
-    # Vérifie que gamma est strictement positif pour éviter une taille de grille nulle ou négative.
-    if gamma < 1:
-        raise ValueError(f"gamma doit être >= 1 (obtenu : {gamma}).")
-
-    # Convertit les entrées en tableaux float64 pour éviter des comportements bizarre.
-    w_src = np.asarray(omega, dtype=np.float64)
-    chi_src = np.asarray(chi, dtype=np.float64)
-
-    # Trie les pulsations par ordre croissant afin de garantir la stricte croissance exigée par CubicSpline.
-    order = np.argsort(w_src)
-    w_src = w_src[order]
-    chi_src = chi_src[order]
-
-    # le balayage fréquentiel commence à  omega>0, donc w_src[0] est strictement positif. 
-    # on ajoute artificiellement un point de départ à $\omega = 0$ avec la même valeur que le premier point mesuré afin
-    # d' éviter que la courbe commence à `0.0` sur la grille linéaire avant w_src[0], ce qui créait une marche au démarrage.
-    if w_src[0] > 0.0:
-        w_src = np.concatenate([[0.0], w_src])
-        chi_src = np.concatenate([[chi_src[0]], chi_src])
-
-    # Calcule N = 2^gamma par décalage de bits (1 << gamma), conformément à l'article.
-    n_points = 2 ** gamma # on aurait pu également utiliser 1 << gamma si on voulait un code plus performant ^^
-
-    # Récupère la pulsation maximale et définit le pas régulier dw = w_max / N.
-    w_max = float(w_src[-1])
-    dw = w_max / n_points
-
-    # Construit la grille linéaire uniforme [0, dw, 2*dw, ..., (N-1)*dw].
-    omega_grid = np.arange(n_points, dtype=np.float64) * dw
-
-    # Ajuste une spline cubique sur les données connues sans extrapoler hors bornes avec extrapolate=False.
-    cs = CubicSpline(w_src, chi_src, extrapolate=False)
-    #np.clip borne les valeurs de omega_gid à l’intervalle [w_src[0], w_src[-1]] 
-    # avant d’appeler la spline cubique `cs(...)`.
-    # comme on a déjà ajouté `0.0` au début de `w_src`, `w_src[0]` vaut `0.0` 
-    # np.clip produit directement un tableau de taille `n_points`.
-    chi_interp = cs(np.clip(omega_grid, w_src[0], w_src[-1]))
-
-    return omega_grid, chi_interp
-
-
-# Rôle : exécute l'algorithme de  de Bruzoni
-# Retour : composante reconstruite (réelle ou imaginaire) évaluée sur la grille d'origine `omega`.
-# Pourquoi : calculer toutes les fréquences via deux FFT au lieu d'une double boucle.
-def _reconstruct_bruzzoni_fft(
-    omega: np.ndarray,
-    chi: np.ndarray,
-    target: Literal["real", "imag"],
-    gamma: int = 14,
-) -> np.ndarray:
-    """Reconstruit la composante conjuguée ('real' ou 'imag') selon Bruzzoni et al. (2002)."""
-    # Convertit les entrées en float64.
-    w_eval = np.asarray(omega, dtype=np.float64)
-    chi_eval = np.asarray(chi, dtype=np.float64)
-
-    # Étape i : interpolation par spline cubique sur N = 2^gamma points équidistants.
-    omega_grid, chi_interp = _interpolate_uniform_fft_grid(w_eval, chi_eval, gamma=gamma)
-    n_points = len(omega_grid)
-    half_n = n_points // 2  # Sépare la première moitié (tau > 0) et la seconde moitié (tau < 0).
-
-    # Étape ii : première FFT sur le signal interpolé.
-    fft_vals = np.fft.fft(chi_interp)# ouf, on n'a pas à le faire nous meme...
-    re_part = np.real(fft_vals).copy()# bonne pratique
-    im_part = np.imag(fft_vals).copy()
-
-    # Facteur de signe +2/pi pour la première moitié (tau > 0) et -2/pi pour la seconde (tau < 0).
-    sign_factor = np.ones(n_points, dtype=np.float64) * (2.0 / np.pi)
-    sign_factor[half_n:] = -(2.0 / np.pi)
-
-    # Étape iii : pondération, échange des parties réelle/imaginaire et mise à zéro.
-    if target == "real":
-        # Reconstruction de Re[H] à partir de Im[H] (eq. 9) : on pondère la partie imaginaire,
-        # on la place dans la partie réelle et on annule la partie imaginaire.
-        new_re = sign_factor * im_part
-        new_im = np.zeros(n_points, dtype=np.float64)
-    elif target == "imag":
-        # Reconstruction de Im[H] à partir de Re[H] (eq. 10) : on pondère la partie réelle,
-        # on la place dans la partie imaginaire et on annule la partie réelle.
-        new_re = np.zeros(n_points, dtype=np.float64)
-        new_im = sign_factor * re_part
-    else:
-        raise ValueError(f"Cible inconnue pour Bruzzoni FFT : {target}")
-
-    # Recompose le spectre modifié dans l'espace conjugué.
-    modified_fft = new_re + 1j * new_im
-
-    # Étape iv : FFT inverse (`np.fft.ifft` divise déjà par N, donc on multiplie par
-    # pi * N = (2 * pi) * (N / 2) pour retrouver le facteur d'échelle 2*pi*(N/2) de l'article).
-    # conv_result = np.real(np.fft.ifft(modified_fft)) * (np.pi * n_points)
-    conv_result = np.real(np.fft.ifft(modified_fft)) * (np.pi)
-
-    # Corrige l'artefact de repliement périodique sur les tout derniers échantillons de la grille.
-    # on duplique conv_result pour ne pas modifier l’original, 
-    # puis on écrase les deux derniers échantillons [-2:] par la valeur de l’avant-avant-dernier [-3] avant de ré-interpoler sur `w_eval`.
-    # sur la grille FFT, le tout dernier point conv_result[-1] présente une valeur aberarnte (repliement de  FFT ?).
-    conv_clean = conv_result.copy()
-    conv_clean[-2:] = conv_clean[-3]
-
-    return np.interp(w_eval, omega_grid, conv_clean)
-# Rôle : prolonge la courbe (omega, chi) avant w_min et après w_max.
+from simu_lockin_kk.analysis.bruzo_algo import reconstruct_bruzzoni_fft, interpolate_uniform_fft_grid
 # Retour : (w_full, chi_full) étendus.
 # Pourquoi : éviter l'effet de coupure brut d'une intégrale définie sur un domaine plus large.
 def _extrapolate_spectrum(
     omega: np.ndarray,
     chi: np.ndarray,
-    extrap_type: Literal["none", "asymptotic", "constant"] = "asymptotic",
+    extrap_type: Literal["none", "asymptotic"] = "asymptotic",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Extrapole le spectre aux basses et hautes fréquences pour minimiser les erreurs de bord."""
     # Pas d'extrapolation demandée ou pas assez de points pour estimer une tendance fiable.
@@ -142,22 +31,19 @@ def _extrapolate_spectrum(
     high_w = np.logspace(np.log10(w_max), np.log10(w_max * 100.0), num=30)[1:]
 
     if extrap_type == "asymptotic":
-        # Pente linéaire locale aux plus basses pulsations pour prolonger doucement vers low_w.
+        # Pente linéaire pour prolonger en affine vers low_w. 
+        # Cela éviter d'avoir un résidus constant si on utilisait un modèle constant.
         slope_low = (chi[1] - chi[0]) / (omega[1] - omega[0])
         low_chi = chi[0] + slope_low * (low_w - w_min)
 
-        # Décroissance haute fréquence : ~ 1/w^2 pour un comportement positif type partie réelle RC,
-        # ou ~ 1/w pour un comportement négatif/dissipatif type partie imaginaire RC.
+        # Décroissance haute fréquence : 1/w^2 pour un comportement positif = réel,
+        # ou 1/w pour un comportement négatif=imag.
         decay_power = 2.0 if np.all(chi >= 0) else 1.0
         high_chi = chi[-1] * (w_max / high_w) ** decay_power
-    elif extrap_type == "constant":
-        # Prolonge de façon constante à partir de chi[0] en bas et chi[-1] en haut.
-        low_chi = np.full_like(low_w, chi[0])
-        high_chi = np.full_like(high_w, chi[-1])
     else:
         return omega, chi
 
-    # Assemble les trois zones (basse, mesurée, haute) en un seul couple
+    # Assemble les trois zones (basse, ok, haute) en un seul variable full
     w_full = np.concatenate([low_w, omega, high_w])
     chi_full = np.concatenate([low_chi, chi, high_chi])
     return w_full, chi_full
@@ -201,8 +87,8 @@ def reconstruct_real_from_imag(
 
     # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
     if kk_cfg.integration_method == "bruzzoni_fft":
-        gamma = int(getattr(kk_cfg, "fft_gamma", 10))
-        return _reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma)
+        gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
+        return reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma)
 
     # Prépare la grille d'évaluation et le spectre extrapolé pour les méthodes d'intégration directe.
     w_eval = np.asarray(omega, dtype=np.float64)
@@ -278,8 +164,8 @@ def reconstruct_imag_from_real(
 
     # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
     if kk_cfg.integration_method == "bruzzoni_fft":
-        gamma = int(getattr(kk_cfg, "fft_gamma", 10))
-        return _reconstruct_bruzzoni_fft(omega, chi_real, target="imag", gamma=gamma)
+        gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
+        return reconstruct_bruzzoni_fft(omega, chi_real, target="imag", gamma=gamma)
 
     w_eval = np.asarray(omega, dtype=np.float64)
     w_int, chi_rl_int = _extrapolate_spectrum(w_eval, chi_real, extrap_type=kk_cfg.extrapolation)
