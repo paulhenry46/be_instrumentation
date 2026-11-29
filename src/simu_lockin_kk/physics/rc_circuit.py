@@ -75,7 +75,7 @@ def compute_spectrum(config: RCCircuitConfig, freqs: np.ndarray | None = None) -
     SpectrumData
         Structure de données contenant freqs, omega, X, Y, R, phase et H_complex.
     """
-    if freqs is None:
+    if freqs is None: # TODO freq lineaire
         # Échantillonnage logarithmique entre f_min et f_max : indispensable sur plusieurs décades
         # pour conserver une résolution fréquentielle relative constante.
         freqs_arr = np.logspace(

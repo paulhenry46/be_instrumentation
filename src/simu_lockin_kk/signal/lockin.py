@@ -266,7 +266,7 @@ def demodulate_sweep(
     # Import local pour éviter une dépendance circulaire avec rc_circuit.py.
     from simu_lockin_kk.physics.rc_circuit import generate_time_response
 
-    if freqs is None:
+    if freqs is None:# TODO freq lineaire
         # Grille logarithmique entre f_min et f_max pour couvrir plusieurs décades à résolution
         # fréquentielle relative constante.
         freqs_arr = np.logspace(
