@@ -121,6 +121,106 @@ def _reconstruct_bruzzoni_fft(
     conv_clean[-2:] = conv_clean[-3]
 
     return np.interp(w_eval, omega_grid, conv_clean)
+
+
+def _next_pow2(n: int) -> int:
+    """Retourne la plus petite puissance de 2 supérieure ou égale à n."""
+    power = 1
+    while power < n:
+        power <<= 1
+    return power
+
+
+def _reconstruct_bruzzoni_fft_symetrised(
+    omega: np.ndarray,
+    chi: np.ndarray,
+    target: Literal["real", "imag"],
+    gamma: int = 14,
+) -> np.ndarray:
+    """Reconstruit la composante conjuguée ('real' ou 'imag') par FFT symétrisée et zero-paddée.
+
+    Basé sur l'approche de Bruzzoni et al. (2002)[cite: 1, 3, 4], avec :
+    - symétrisation impaire (cible 'real') ou paire (cible 'imag') autour de omega = 0 ;
+    - zero-padding pour éviter le repliement circulaire de la convolution discrète ;
+    - mise à l'échelle explicite par le pas fréquentiel dw.
+    """
+    if gamma < 1:
+        raise ValueError(f"gamma doit être >= 1 (obtenu : {gamma}).")
+
+    w_eval = np.asarray(omega, dtype=np.float64)
+    chi_eval = np.asarray(chi, dtype=np.float64)
+
+    order = np.argsort(w_eval)
+    w_src = w_eval[order]
+    chi_src = chi_eval[order]
+
+    # Point en omega = 0 : 0.0 pour une fonction impaire (Im[H]), ou chi_src[0] pour une paire (Re[H])
+    if w_src[0] > 0.0:
+        w0_val = 0.0 if target == "real" else chi_src[0]
+        w_src = np.concatenate([[0.0], w_src])
+        chi_src = np.concatenate([[w0_val], chi_src])
+
+    n_half = 1 << gamma
+    w_max = float(w_src[-1])
+    if w_max <= 0.0:
+        return np.zeros_like(w_eval)
+
+    # Grille positive régulière [0, dw, ..., (n_half - 1) * dw]
+    dw = w_max / n_half
+    w_pos = np.arange(n_half, dtype=np.float64) * dw
+
+    cs = CubicSpline(w_src, chi_src, extrapolate=False)
+    chi_pos = cs(np.clip(w_pos, w_src[0], w_src[-1]))
+
+    # Construction du signal symétrisé de longueur 2 * n_half :
+    # indices 0..n_half-1 -> +w_pos ; indices n_half+1..2*n_half-1 -> -w_pos[1:][::-1]
+    if target == "real":
+        # Im[H] est impaire : f(-w) = -f(w)
+        chi_pos[0] = 0.0
+        chi_sym = np.concatenate([chi_pos, np.array([0.0]), -chi_pos[1:][::-1]])
+        w_sym = np.concatenate([w_pos, np.array([w_max]), -(w_pos[1:][::-1])])
+        # On trie w_sym croissant pour une convolution linéaire propre
+        sym_order = np.argsort(w_sym)
+        w_sym = w_sym[sym_order]
+        chi_sym = chi_sym[sym_order]
+    elif target == "imag":
+        # Re[H] est paire : f(-w) = +f(w)
+        chi_sym = np.concatenate([chi_pos, np.array([chi_pos[-1]]), chi_pos[1:][::-1]])
+        w_sym = np.concatenate([w_pos, np.array([w_max]), -(w_pos[1:][::-1])])
+        sym_order = np.argsort(w_sym)
+        w_sym = w_sym[sym_order]
+        chi_sym = chi_sym[sym_order]
+    else:
+        raise ValueError(f"Cible inconnue pour Bruzzoni FFT : {target}")
+
+    # Zero-padding pour éviter le repliement circulaire lors de la convolution discrète
+    m_sym = len(chi_sym)
+    n_fft = _next_pow2(2 * m_sym)
+
+    # Noyau de Hilbert h(w) = 1 / (pi * w) avec h(0) = 0 sur la grille étendue [-w_max*(n_fft/m_sym)/2, ...]
+    dw_sym = float(w_sym[1] - w_sym[0])
+    idx_centered = np.arange(n_fft, dtype=np.float64) - (n_fft // 2)
+    w_kernel = idx_centered * dw_sym
+    kernel = np.zeros(n_fft, dtype=np.float64)
+    nonzero = w_kernel != 0.0
+    kernel[nonzero] = 1.0 / (np.pi * w_kernel[nonzero])
+
+    # Convolution linéaire via FFT : (chi_sym * kernel)(w) * dw_sym
+    # Pour target == "real" : Re[H(w)] = (1/pi) P.V. int Im[H(w')] / (w' - w) dw' = -(Im[H] * h)(w)
+    # Pour target == "imag" : Im[H(w)] = -(1/pi) P.V. int Re[H(w')] / (w' - w) dw' = +(Re[H] * h)(w)
+    fft_chi = np.fft.fft(chi_sym, n=n_fft)
+    fft_ker = np.fft.fft(np.fft.ifftshift(kernel), n=n_fft)
+    conv_full = np.real(np.fft.ifft(fft_chi * fft_ker)) * dw_sym
+
+    if target == "real":
+        rec_sym = conv_full[:m_sym]
+    else:
+        rec_sym = +conv_full[:m_sym]
+
+    # Ré-interpolation sur les pulsations d'origine w_eval
+    return np.interp(w_eval, w_sym, rec_sym)
+
+
 # Rôle : prolonge la courbe (omega, chi) avant w_min et après w_max.
 # Retour : (w_full, chi_full) étendus.
 # Pourquoi : éviter l'effet de coupure brut d'une intégrale définie sur un domaine plus large.
@@ -199,10 +299,10 @@ def reconstruct_real_from_imag(
     if kk_cfg is None:
         kk_cfg = KKConfig()
 
-    # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
+    # Branche dédiée à l'algorithme FFT
     if kk_cfg.integration_method == "bruzzoni_fft":
-        gamma = int(getattr(kk_cfg, "fft_gamma", 10))
-        return _reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma)
+        gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
+        return _reconstruct_bruzzoni_fft_symetrised(omega, chi_imag, target="real", gamma=gamma)
 
     # Prépare la grille d'évaluation et le spectre extrapolé pour les méthodes d'intégration directe.
     w_eval = np.asarray(omega, dtype=np.float64)
@@ -278,8 +378,8 @@ def reconstruct_imag_from_real(
 
     # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
     if kk_cfg.integration_method == "bruzzoni_fft":
-        gamma = int(getattr(kk_cfg, "fft_gamma", 10))
-        return _reconstruct_bruzzoni_fft(omega, chi_real, target="imag", gamma=gamma)
+        gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
+        return _reconstruct_bruzzoni_fft_symetrised(omega, chi_real, target="imag", gamma=gamma)
 
     w_eval = np.asarray(omega, dtype=np.float64)
     w_int, chi_rl_int = _extrapolate_spectrum(w_eval, chi_real, extrap_type=kk_cfg.extrapolation)
