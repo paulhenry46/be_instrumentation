@@ -7,7 +7,9 @@ Gère l'extrapolation asymptotique pour limiter l'erreur de troncature sur borne
 
 from typing import Literal
 import numpy as np
-from scipy.interpolate import CubicSpline  # Interpolation spline cubique C2 pour grille uniforme
+from scipy.interpolate import CubicSpline
+
+  # Interpolation spline cubique C2 pour grille uniforme
 
 
 # Rôle : interpole (omega, chi) sur une grille linéaire uniforme de N = 2^gamma points.
@@ -18,44 +20,46 @@ def interpolate_uniform_fft_grid(
     chi: np.ndarray,
     gamma: int = 14,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Interpole un spectre sur une grille linéaire uniforme de taille N = 2**gamma."""
-    # Vérifie que gamma est strictement positif pour éviter une taille de grille nulle ou négative.
+    """Interpole un spectre avec une spline cubique en ln(omega) et l'évalue
+    sur une grille linéaire uniforme de taille N = 2**gamma.
+    """
     if gamma < 1:
         raise ValueError(f"gamma doit être >= 1 (obtenu : {gamma}).")
 
-    # Convertit les entrées en tableaux float64 pour éviter des comportements bizarre.
     w_src = np.asarray(omega, dtype=np.float64)
     chi_src = np.asarray(chi, dtype=np.float64)
 
-    # Trie les pulsations par ordre croissant afin de garantir la stricte croissance exigée par CubicSpline.
+    if w_src.ndim != 1 or chi_src.ndim != 1 or w_src.size != chi_src.size or w_src.size < 2:
+        raise ValueError("omega et chi doivent être des tableaux 1D de même taille (>= 2).")
+
+    # Trie par pulsation croissante.
     order = np.argsort(w_src)
     w_src = w_src[order]
     chi_src = chi_src[order]
 
-    # le balayage fréquentiel commence à  omega>0, donc w_src[0] est strictement positif. 
-    # on ajoute artificiellement un point de départ à $\omega = 0$ avec la même valeur que le premier point mesuré afin
-    # d' éviter que la courbe commence à `0.0` sur la grille linéaire avant w_src[0], ce qui créait une marche au démarrage.
-    if w_src[0] > 0.0:
-        w_src = np.concatenate([[0.0], w_src])
-        chi_src = np.concatenate([[chi_src[0]], chi_src])
+    # Garde uniquement les points strictement positifs pour la spline en ln(omega).
+    pos_src = w_src > 0.0
+    if np.count_nonzero(pos_src) < 2:
+        raise ValueError("Au moins deux pulsations strictement positives sont nécessaires pour CubicSpline en ln(omega).")
 
-    # Calcule N = 2^gamma par décalage de bits (1 << gamma), conformément à l'article.
-    n_points = 2 ** gamma # on aurait pu également utiliser 1 << gamma si on voulait un code plus performant ^^
+    w_pos = w_src[pos_src]
+    chi_pos = chi_src[pos_src]
 
-    # Récupère la pulsation maximale et définit le pas régulier dw = w_max / N.
+    # Calcule N = 2**gamma et la grille linéaire uniforme [0, dw, 2*dw, ..., (N-1)*dw].
+    n_points = 1 << gamma
     w_max = float(w_src[-1])
     dw = w_max / n_points
-
-    # Construit la grille linéaire uniforme [0, dw, 2*dw, ..., (N-1)*dw].
     omega_grid = np.arange(n_points, dtype=np.float64) * dw
 
-    # Ajuste une spline cubique sur les données connues sans extrapoler hors bornes avec extrapolate=False.
-    cs = CubicSpline(w_src, chi_src, extrapolate=False)
-    #np.clip borne les valeurs de omega_gid à l’intervalle [w_src[0], w_src[-1]] 
-    # avant d’appeler la spline cubique `cs(...)`.
-    # comme on a déjà ajouté `0.0` au début de `w_src`, `w_src[0]` vaut `0.0` 
-    # np.clip produit directement un tableau de taille `n_points`.
-    chi_interp = cs(np.clip(omega_grid, w_src[0], w_src[-1]))
+    # Spline cubique construite sur u = ln(omega).
+    cs_log = CubicSpline(np.log(w_pos), chi_pos, extrapolate=True)
+
+    # Valeur par défaut sur omega_grid (utile notamment pour omega == 0 où ln(0) est indéfini).
+    chi_interp = np.full(n_points, float(chi_pos[0]), dtype=np.float64)
+
+    # Évalue la spline en ln(omega) sur tous les points strictement positifs de la grille linéaire.
+    pos_grid = omega_grid > 0.0
+    chi_interp[pos_grid] = cs_log(np.log(omega_grid[pos_grid]))
 
     return omega_grid, chi_interp
 
@@ -75,6 +79,7 @@ def reconstruct_bruzzoni_fft(
 
     # Étape i : interpolation spline cubique sur grille linéaire uniforme de N = 2^gamma points.
     omega_grid, chi_interp = interpolate_uniform_fft_grid(w_eval, chi_eval, gamma=gamma)
+    plot_semilog_interpolation(omega, chi, omega_grid, chi_interp, ylabel="χ'(ω)")
     n_points = len(omega_grid)
     half_n = n_points // 2  # Sépare la première moitié (tau > 0) et la seconde moitié (tau < 0).
 
@@ -109,3 +114,59 @@ def reconstruct_bruzzoni_fft(
 
     # Ré-interpolation sur les pulsations d'origine
     return np.interp(w_eval, omega_grid, conv_result)# Rôle : prolonge la courbe (omega, chi) avant w_min et après w_max.
+
+
+
+from pathlib import Path  
+import matplotlib.pyplot as plt 
+from matplotlib.figure import Figure 
+import numpy as np 
+
+
+
+def plot_semilog_interpolation(
+    omega_src: np.ndarray,
+    chi_src: np.ndarray,
+    omega_grid: np.ndarray,
+    chi_interp: np.ndarray,
+    title: str = "Interpolation spline en ln(ω) sur grille FFT",
+    ylabel: str = "χ",
+) -> None:
+  """Trace en semi-log la courbe interpolée et les points de données."""
+  w_src = np.asarray(omega_src, dtype=np.float64)
+  chi_src = np.asarray(chi_src, dtype=np.float64)
+  w_grid = np.asarray(omega_grid, dtype=np.float64)
+  chi_g = np.asarray(chi_interp, dtype=np.float64)
+
+  # Sur un axe semi-log, seules les fréquences strictement positives sont visibles
+  mask_src = w_src > 0.0
+  mask_grid = w_grid > 0.0
+
+  fig, ax = plt.subplots(figsize=(8, 4.5))
+
+  # Ligne continue issue de l'interpolation
+  ax.semilogx(
+      w_grid[mask_grid],
+      chi_g[mask_grid],
+      "-",
+      lw=1.6,
+      label="Courbe interpolée (spline en ln(ω))",
+  )
+
+  # Points initiaux 
+  ax.semilogx(
+      w_src[mask_src],
+      chi_src[mask_src],
+      "o",
+      ms=4,
+      alpha=0.8,
+      label="Points d'origine",
+  )
+
+  ax.set_xlabel("Pulsation ω (rad/s)")
+  ax.set_ylabel(ylabel)
+  ax.set_title(title)
+  ax.grid(True, which="both", linestyle="--", alpha=0.4)
+  ax.legend()
+  fig.tight_layout()
+  plt.show()
