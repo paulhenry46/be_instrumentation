@@ -107,3 +107,26 @@ def plot_kramers_kronig_comparison_highlight(
         plt.show()
 
     return fig
+
+
+def plot_exp_data_control(data: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+
+    x, y1, y2 = data
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    ax1.plot(x, y1, label="X")
+    ax1.set_xscale("log") 
+    ax1.set_title("Partie réelle X")
+    ax1.set_xlabel("f")
+    ax1.set_ylabel("Y1")
+    ax1.grid(True, which="both", linestyle="--", alpha=0.6)
+
+    ax2.plot(x, y2, label="Partie imaginaire")
+    ax2.set_xscale("log") 
+    ax2.set_title("Y")
+    ax2.set_xlabel("f")
+    ax2.set_ylabel("Y2")
+    ax2.grid(True, linestyle="--", alpha=0.6)
+
+    plt.tight_layout()
+    plt.show()
