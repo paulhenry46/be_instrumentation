@@ -8,25 +8,19 @@ FONCTION _extrapolate_spectrum(
     extrap_type: chaîne de caractères ("none" OU "asymptotic", défaut = "asymptotic")
 ) -> retourne (w_full, chi_full)
 
-    // --- 1. Cas de repli sans extrapolation ---
-    // Si l'utilisateur demande "none" ou si `omega` contient moins de 4 points
-    // (longueur(omega) < 4), on renvoie directement les entrées telles quelles.
-    // Formes conservées : omega [M], chi [M].
+    //  1. pas d'extrapolation 
     SI extrap_type == "none" OU longueur(omega) < 4 ALORS
         RETOURNER (omega, chi)
     FIN SI
 
-    // --- 2. Bornes fréquentielles observées ---
-    // w_min : scalaire flottant, premier élément de `omega` (supposé trié croissant)
-    // w_max : scalaire flottant, dernier élément de `omega`
-    // ex. : si omega = [1.0, 2.0, ..., 100.0], alors w_min = 1.0 et w_max = 100.0
+    //  2. Bornes fréquentielles 
     w_min <- omega[0]              // scalaire flottant
     w_max <- omega[dernier_indice] // scalaire flottant
 
-    // --- 3. Construction des grilles logarithmiques basses et hautes fréquences ---
+    //  3. Construction des grilles logarithmiques basses et hautes fréquences 
     // Échelle logarithmique base 10 : de (w_min / 100) jusqu'à w_min, sur 30 points.
-    // `endpoint = FAUX` : exclut la borne supérieure `w_min` pour ne pas la dupliquer
-    // avec `omega[0]`.
+    // endpoint = FAUX : exclut la borne supérieure w_min pour ne pas la dupliquer
+    // avec omega[0].
     // low_w est un vecteur 1D de flottants de taille 30 :
     // [10^(log10(w_min/100)), ..., dernier_point_juste_avant_w_min]
     // ex. : pour w_min = 1.0 -> démarre à 0.01 (10^-2), croît géométriquement vers 1.0.
@@ -38,7 +32,7 @@ FONCTION _extrapolate_spectrum(
     )                               
 
     // Grille log10 de w_max jusqu'à (w_max * 100) sur 30 points, puis on retire le
-    // premier élément (`[1:]`) car il vaut `w_max` (déjà présent dans `omega[-1]`).
+    // premier élément ([1:]) car il vaut w_max (déjà présent dans omega[-1]).
     // high_w est un vecteur 1D de flottants de taille 29 :
     // [premier_point_juste_apres_w_max, ..., 100 * w_max]
     // ex. : pour w_max = 100.0 -> démarre juste au-dessus de 100.0, monte jusqu'à 10000.0 (10^4).
@@ -49,7 +43,7 @@ FONCTION _extrapolate_spectrum(
         inclure_fin = VRAI
     )[indice 1 jusqu'à fin]           
 
-    // --- 4. Calcul des valeurs extrapolées de `chi` ---
+    //  4. Calcul des valeurs extrapolées de chi 
     SI extrap_type == "asymptotic" ALORS
 
         // -- 4a. Prolongement basse fréquence (affine / linéaire en omega) --
@@ -64,10 +58,10 @@ FONCTION _extrapolate_spectrum(
         low_chi <- chi[0] + pente_basse * (low_w - w_min)          // forme [30], flottant
 
         // -- 4b. Prolongement haute fréquence (loi de puissance inverse) --
-        // tous_positifs : booléen scalaire VRAI si TOUS les éléments de `chi` sont >= 0.0
+        // tous_positifs : booléen scalaire VRAI si TOUS les éléments de chi sont >= 0.0
         tous_positifs <- TOUS_LES_ELEMENTS_DE(chi >= 0.0)           // booléen scalaire
 
-        // exposant_decroissance : scalaire flottant égal à 2.0 si `chi >= 0` partout,
+        // exposant_decroissance : scalaire flottant égal à 2.0 si chi >= 0 partout,
         // sinon 1.0.
         SI tous_positifs ALORS
             exposant_decroissance <- 2.0                             // scalaire flottant
@@ -83,18 +77,18 @@ FONCTION _extrapolate_spectrum(
         high_chi <- chi[dernier_indice] * ( (w_max / high_w) ^ exposant_decroissance )   // forme [29], flottant
 
     SINON
-        // si jamais `extrap_type` a une autre valeur non gérée
+        // si jamais extrap_type a une autre valeur non gérée
         RETOURNER (omega, chi)
     FIN SI
 
-    // --- 5. Concaténation des trois segments ---
+    //  5. Concaténation des trois segments 
     // w_full : vecteur 1D de flottants de taille (30 + M + 29) = (M + 59)
     // Ordre des éléments : [ low_w (30) , omega (M) , high_w (29) ]
     w_full <- concatener_1D([low_w, omega, high_w])                  // forme [M + 59], flottant
 
     // chi_full : vecteur 1D de flottants de taille (30 + M + 29) = (M + 59)
     // Ordre des éléments : [ low_chi (30) , chi (M) , high_chi (29) ]
-    // Chaque valeur de `chi_full` correspond exactement à la pulsation de même indice dans `w_full`.
+    // Chaque valeur de chi_full correspond exactement à la pulsation de même indice dans w_full.
     chi_full <- concatener_1D([low_chi, chi, high_chi])             // forme [M + 59], flottant
 
     RETOURNER (w_full, chi_full)
@@ -139,7 +133,7 @@ FONCTION reconstruire_imaginaire_depuis_reel(omega, chi_real, config_kk = Option
     POUR CHAQUE indice i, pulsation w0 DANS w_eval FAIRE
 
         SI config_kk.methode_integration == "cauchy" ALORS
-            # Calcule w^2 - w0^2 pour tout le spectre extrapolé (vecteur taille M)
+            # Calcule w^2 - w0^2 pour tout le spectre car w_int est un vecteur
             diff_w2 = (w_int ^ 2) - (w0 ^ 2)
 
             # Repère les points très proches de la singularité w = w0
@@ -161,7 +155,7 @@ FONCTION reconstruire_imaginaire_depuis_reel(omega, chi_real, config_kk = Option
             FIN SI
 
             # Intègre par la méthode des trapèzes et applique le préfacteur (2 * w0 / pi)
-            chi_imag_rec[i] = (2 * w0 / pi) * integrer_trapezes(integrande, bornes = w_int)
+            chi_imag_rec[i] = (2 * w0 / pi) * np.integrer_trapezes(integrande, bornes = w_int)
 
         SINON SI config_kk.methode_integration == "trapezoidal" ALORS
             # Exclut une petite fenêtre [-eps, +eps] autour de w0
@@ -171,7 +165,7 @@ FONCTION reconstruire_imaginaire_depuis_reel(omega, chi_real, config_kk = Option
             chi_filtres = chi_rl_int[masque_valide]
 
             integrande = chi_filtres / ((w_filtres ^ 2) - (w0 ^ 2))
-            chi_imag_rec[i] = -(2 * w0 / pi) * integrer_trapezes(integrande, w_filtres)
+            chi_imag_rec[i] = -(2 * w0 / pi) * np.integrer_trapezes(integrande, w_filtres)
         FIN SI
 
     FIN POUR
@@ -190,7 +184,7 @@ FONCTION interpoler_grille_fft_uniforme(
     gamma : entier (défaut = 14)
 ) -> retourne (omega_grille, chi_interpole)
 
-    // --- 1. Validation des entrées ---
+    //  1. Validation de l'input 
     SI gamma < 1 ALORS
         LEVER ERREUR "gamma doit être >= 1"
     FIN SI
@@ -205,14 +199,14 @@ FONCTION interpoler_grille_fft_uniforme(
         LEVER ERREUR "omega et chi doivent être des vecteurs 1D de même taille (>= 2)"
     FIN SI
 
-    // --- 2. Tri par pulsation croissante ---
+    //  2. Tri par pulsation croissante 
     // indices_tri est un vecteur 1D d'entiers de taille M donnant l'ordre croissant de w_source
     // ex. : si w_source = [10.0, 1.0, 50.0], indices_tri = [1, 0, 2]
     indices_tri <- trier_indices_croissants(w_source)
     w_source    <- w_source[indices_tri]               // forme [M], trié : [0.0, 1.0, 10.0, 50.0]
     chi_source  <- chi_source[indices_tri]             // forme [M], réordonné de la même façon
 
-    // --- 3. Filtrage des fréquences strictement positives pour ln(omega) ---
+    //  3. Filtrage des fréquences strictement positives pour ln(omega) du cubic spline 
     // masque_positifs est un vecteur 1D de booléens de taille M (ex. : [FAUX, VRAI, VRAI, VRAI])
     masque_positifs <- (w_source > 0.0)
 
@@ -226,11 +220,11 @@ FONCTION interpoler_grille_fft_uniforme(
     w_pos   <- w_source[masque_positifs]
     chi_pos <- chi_source[masque_positifs]
 
-    // --- 4. Construction de la grille linéaire uniforme de taille N = 2^gamma ---
+    //  4. Construction de la grille avec N = 2^gamma 
     // n_points est un scalaire entier : 2^gamma (avec gamma = 14, n_points = 16384)
     n_points <- 2 ^ gamma
 
-    // w_max est un scalaire flottant : dernière (donc plus grande) pulsation triée (ex. : 50.0)
+    // w_max est un scalaire  : dernière (= plus grande, vu qu'on a trié) pulsation triée 
     w_max <- w_source[dernier_indice]
 
     // dw est un scalaire flottant : pas fréquentiel constant entre deux points voisins
@@ -242,13 +236,14 @@ FONCTION interpoler_grille_fft_uniforme(
     // Remarque : commence à 0.0 et s'arrête à w_max - dw (PAS exactement w_max)
     omega_grille <- [0, 1, 2, ..., n_points - 1] * dw
 
-    // --- 5. Construction de la spline cubique dans l'espace logarithmique u = ln(omega) ---
+    //  5. Construction de la spline cubique dans l'espace logarithmique u = ln(omega) 
     // ln(w_pos) est un vecteur 1D de taille P : [ln(1.0), ln(10.0), ln(50.0)]
     // spline_log est un objet de spline cubique (polynômes de degré 3 par morceaux)
     spline_log <- construire_spline_cubique(x = ln(w_pos), y = chi_pos)
 
-    // --- 6. Évaluation sur omega_grille ---
-    // chi_interpole est initialisé comme un vecteur 1D de flottants de taille N,
+    //  6. Évaluation sur omega_grille 
+
+    // création du vecteur final chi_interpole est initialisé
     // rempli partout avec la valeur chi_pos[0] (scalaire flottant).
     // Cela sert de valeur de seocurs là où omega_grille == 0 (car ln(0) n'existe pas).
     chi_interpole <- vecteur_constant(taille = n_points, valeur = chi_pos[0])   // forme [N]
@@ -263,7 +258,7 @@ FONCTION interpoler_grille_fft_uniforme(
     // inséré aux positions où masque_grille_pos est VRAI.
     chi_interpole[masque_grille_pos] <- spline_log( ln( omega_grille[masque_grille_pos] ) )
 
-    // --- 7. Retour ---
+    //  7. fin 
     // omega_grille : vecteur 1D de flottants [N]
     // chi_interpole : vecteur 1D de flottants [N]
     RETOURNER (omega_grille, chi_interpole)
@@ -285,22 +280,20 @@ FONCTION reconstruire_bruzzoni_fft(
     w_raw   <- convertir_en_flottants_1D(omega)        // forme [M], type flottant
     chi_raw <- convertir_en_flottants_1D(chi)          // forme [M], type flottant
 
-    // Tri croissant des pulsations pour que l'extrapolation asymptotique identifie
-    // correctement les bornes w_min et w_max.
-    // `ordre` est un vecteur 1D d'entiers de taille M (indices du tri croissant).
+    // Tri croissant
     ordre      <- trier_indices_croissants(w_raw)      // forme [M], type entier
     w_trie     <- w_raw[ordre]                         // forme [M], type flottant (trié croissant)
     chi_trie   <- chi_raw[ordre]                       // forme [M], type flottant (aligné sur w_trie)
 
-    // --- Étape 0 : Extrapolation des bords avant interpolation FFT ---
+    //  Étape 0 : Extrapolation des bords avant interpolation FFT 
     // Étend le spectre trié vers les basses et hautes fréquences.
-    // Si extrapolé avec "asymptotic" et M >= 4 :
-    //   w_ext et chi_ext ont la forme [M + 59] (30 points bas + M points + 29 points hauts).
+    // Si extrapolé avec "asymptotic"
+    //   w_ext et chi_ext ont la forme [M + 59] (30 points bas + les vrais points + 29 points hauts).
     // Sinon ("none" ou M < 4) :
     //   w_ext et chi_ext gardent la forme [M].
     (w_ext, chi_ext) <- _extrapolate_spectrum(w_trie, chi_trie, extrap_type = type_extrap)
 
-    // --- Étape i : Interpolation sur grille uniforme de taille N = 2^gamma ---
+    //  Étape i : Interpolation sur grille uniforme de taille N = 2^gamma 
     // n_points = 2^gamma (scalaire entier, ex. : 16384 pour gamma = 14).
     // omega_grille : vecteur 1D de flottants de taille N [0, dw, 2*dw, ..., (N-1)*dw].
     // chi_interpole : vecteur 1D de flottants de taille N (spline cubique en ln(omega) sur w_ext).
@@ -311,24 +304,21 @@ FONCTION reconstruire_bruzzoni_fft(
     n_points <- longueur(omega_grille)
     demi_n   <- n_points DIV_ENTIER 2
 
-    // --- Étape ii : Première FFT directe sur le signal interpolé ---
+    //  Étape ii : Première FFT directe sur le signal interpolé 
     // val_fft est un vecteur 1D de nombres complexes de taille N : [z_0, z_1, ..., z_{N-1}]
     // où z_k = partie_reelle_k + i * partie_imaginaire_k
-    val_fft <- FFT_directe(chi_interpole)                // forme [N], type complexe
+    val_fft <- FFT_directe(chi_interpole)                // forme [N]
 
     // re_part et im_part sontdes vecteurs 1D de flottants de taille N 
     re_part <- np.partie_reelle(val_fft).copier()           // forme [N], type flottant
     im_part <- np.partie_imaginaire(val_fft).copier()       // forme [N], type flottant
 
-    // --- Construction du facteur de signe par demi-spectre ---
-    // facteur_signe est un vecteur 1D de flottants de taille N :
-    //   - indices [0 .. demi_n - 1]     : +(2 / pi)   (première moitié)
-    //   - indices [demi_n .. n_points - 1] : -(2 / pi)  (seconde moitié)
+    //  Construction du facteur de signe
     facteur_signe <- vecteur_constant(taille = n_points, valeur = +(2.0 / pi))  // forme [N]
     facteur_signe[demi_n : fin] <- -(2.0 / pi)
 
-    // --- Étape iii : Combinaison / permutation des composantes réelles et imaginaires ---
-    // new_re et new_im seront des vecteurs 1D de flottants de taille N
+    //  Étape iii : echange des composantes réelles et imag
+    // new_re et new_im = vecteurs 1D de flottants de taille N
     SI cible == "real" ALORS
         // Reconstruction de la partie réelle à partir de la partie imaginaire :
         // multiplication élément par élément (vecteur [N] .* vecteur [N] -> vecteur [N])
@@ -345,17 +335,17 @@ FONCTION reconstruire_bruzzoni_fft(
     FIN SI
 
     // fft_modifiee est un vecteur 1D complexe de taille N : new_re + i * new_im
-    fft_modifiee <- new_re + (1j * new_im)               // forme [N], type complexe
+    fft_modifiee <- new_re + (1j * new_im)               // forme [N]
 
-    // --- Étape iv : FFT inverse et mise à l'échelle ---
+    //  Étape iv : FFT inverse et mise à l'échelle 
     // FFT_inverse(fft_modifiee) renvoie un vecteur 1D complexe de taille N
     // (déjà divisé par N par la convention standard de la FFT inverse).
     // Multiplication scalaire par pi -> resultat_conv est un vecteur 1D de flottants de taille N.
     resultat_conv <- partie_reelle( FFT_inverse(fft_modifiee) ) * pi   // forme [N], flottant
 
-    // --- Étape v : Ré-interpolation sur la grille de pulsation d'origine `w_raw`
-    // interpolation linéaire 1D de `resultat_conv` (défini sur l'abscisse `omega_grille` de taille N)
-    // aux points d'abscisse `w_raw` (de taille M, dans l'ordre initial de `omega`).
+    //  Étape v : Ré-interpolation sur la grille de pulsation d'origine w_raw
+    // interpolation linéaire 1D de resultat_conv (défini sur l'abscisse omega_grille de taille N)
+    // aux points d'abscisse w_raw (de taille M, dans l'ordre initial de omega).
     // chi_reconstruit est un vecteur 1D de flottants de taille M.
     chi_reconstruit <- interpoler_lineaire_1D(x_cible = w_raw, x_grille = omega_grille, y_grille = resultat_conv)
 
