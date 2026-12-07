@@ -99,7 +99,7 @@ def reconstruct_real_from_imag(
 
     # Calcule la valeur reconstruite pour chaque pulsation cible w0.
     for i, w0 in enumerate(w_eval):
-        if kk_cfg.integration_method == "cauchy_maclaurin":
+        if kk_cfg.integration_method == "cauchy":
             # Dénominateur w^2 - w0^2 qui s'annule lorsque w == w0 (singularité).
             diff_w2 = w_int**2 - w0**2
             # Masque des points très proches de la singularité w0.
@@ -110,8 +110,8 @@ def reconstruct_real_from_imag(
 
             # Remplace la zone singulière par la limite continue estimée par dérivée locale.
             if np.any(idx_singular):
-                dchi_dw = np.gradient(chi_imag, w_eval)[i]
-                limit_val = (chi_imag[i] + w0 * dchi_dw) / (2.0 * w0) if w0 > 0 else 0.0
+                dchi_dw = np.gradient(chi_imag, w_eval)[i]# on peut le faire sortir de la boucle pour des raisons de perf
+                limit_val = (chi_imag[i] + w0 * dchi_dw) / (2.0 * w0) if w0 > 0 else 0.0# le if else est pour éviter division par 0
                 integrand[idx_singular] = limit_val
 
             # Intègre par trapèzes avec le facteur -(2/pi)
@@ -121,7 +121,7 @@ def reconstruct_real_from_imag(
             # Exclut l'intervalle [w0 - eps, w0 + eps] autour de la singularité puis intègre par trapèzes.
             mask = np.abs(w_int - w0) >= kk_cfg.singularity_eps
             integrand = (w_int[mask] * chi_img_int[mask]) / (w_int[mask] ** 2 - w0**2)
-            chi_real_rec[i] = (2.0 / np.pi) * trapezoid(integrand, w_int[mask])
+            chi_real_rec[i] = -(2.0 / np.pi) * trapezoid(integrand, w_int[mask])
 
     return chi_real_rec
 
@@ -174,7 +174,7 @@ def reconstruct_imag_from_real(
     chi_imag_rec = np.zeros_like(w_eval)
 
     for i, w0 in enumerate(w_eval):
-        if kk_cfg.integration_method == "cauchy_maclaurin":
+        if kk_cfg.integration_method == "cauchy":
             diff_w2 = w_int**2 - w0**2
             idx_singular = np.abs(w_int - w0) < kk_cfg.singularity_eps
 
@@ -194,7 +194,7 @@ def reconstruct_imag_from_real(
             # Exclut la fenêtre [-eps, +eps] autour de w0 puis intègre par trapèzes.
             mask = np.abs(w_int - w0) >= kk_cfg.singularity_eps
             integrand = chi_rl_int[mask] / (w_int[mask] ** 2 - w0**2)
-            chi_imag_rec[i] = -(2.0 * w0 / np.pi) * trapezoid(integrand, w_int[mask])
+            chi_imag_rec[i] = (2.0 * w0 / np.pi) * trapezoid(integrand, w_int[mask])
 
     return chi_imag_rec
 

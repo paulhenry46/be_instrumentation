@@ -1,16 +1,10 @@
-"""Implémentation de la vérification des relations de Kramers-Kronig (KK).
-
-Utilise l'intégration en Valeur Principale de Cauchy (VPC) avec soustraction
-de la singularité (méthode de Maclaurin) ou l'exclusion de fenêtre.
-Gère l'extrapolation asymptotique pour limiter l'erreur de troncature sur borne finie.
-"""
-
 from typing import Literal
 import numpy as np
 from scipy.interpolate import CubicSpline
-
-  # Interpolation spline cubique C2 pour grille uniforme
-
+from pathlib import Path  
+import matplotlib.pyplot as plt 
+from matplotlib.figure import Figure 
+import numpy as np 
 
 # Rôle : interpole (omega, chi) sur une grille linéaire uniforme de N = 2^gamma points.
 # Retour : (omega_grid, chi_interp) avec pas constant dw = w_max / N.
@@ -64,6 +58,46 @@ def interpolate_uniform_fft_grid(
     return omega_grid, chi_interp
 
 
+
+# Retour : (w_full, chi_full) étendus.
+# Pourquoi : éviter l'effet de coupure brut d'une intégrale définie sur un domaine plus large.
+def _extrapolate_spectrum(
+    omega: np.ndarray,
+    chi: np.ndarray,
+    extrap_type: Literal["none", "asymptotic"] = "asymptotic",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extrapole le spectre aux basses et hautes fréquences pour minimiser les erreurs de bord."""
+    # Pas d'extrapolation demandée ou pas assez de points pour estimer une tendance fiable.
+    if extrap_type == "none" or len(omega) < 4:
+        return omega, chi
+
+    # Bornes inférieure et supérieure de la bande de pulsations observée.
+    w_min, w_max = omega[0], omega[-1]
+
+    # Étend sur 2 décades sous w_min et 2 décades au-dessus de w_max en échelle logarithmique.
+    low_w = np.logspace(np.log10(w_min / 100.0), np.log10(w_min), num=30, endpoint=False)
+    high_w = np.logspace(np.log10(w_max), np.log10(w_max * 100.0), num=30)[1:]
+
+    if extrap_type == "asymptotic":
+        # Pente linéaire pour prolonger en affine vers low_w. 
+        # Cela éviter d'avoir un résidus constant si on utilisait un modèle constant.
+        slope_low = (chi[1] - chi[0]) / (omega[1] - omega[0])
+        low_chi = chi[0] + slope_low * (low_w - w_min)
+
+        # Décroissance haute fréquence : 1/w^2 pour un comportement positif = réel,
+        # ou 1/w pour un comportement négatif=imag.
+        decay_power = 2.0 if np.all(chi >= 0) else 1.0
+        high_chi = chi[-1] * (w_max / high_w) ** decay_power
+    else:
+        return omega, chi
+
+    # Assemble les trois zones (basse, ok, haute) en un seul variable full
+    w_full = np.concatenate([low_w, omega, high_w])
+    chi_full = np.concatenate([low_chi, chi, high_chi])
+    return w_full, chi_full
+
+
+
 # Rôle : exécute l'algorithme de  de Bruzoni
 # Retour : composante reconstruite (réelle ou imaginaire) évaluée sur la grille d'origine `omega`.
 # Pourquoi : calculer toutes les fréquences via deux FFT au lieu d'une double boucle.
@@ -72,14 +106,26 @@ def reconstruct_bruzzoni_fft(
     chi: np.ndarray,
     target: Literal["real", "imag"],
     gamma: int = 14,
+    extrap_type: Literal["none", "asymptotic"] = "asymptotic",
 ) -> np.ndarray:
-    """Reconstruit la composante conjuguée ('real' ou 'imag') avce Bruzzoni """
-    w_eval = np.asarray(omega, dtype=np.float64)
-    chi_eval = np.asarray(chi, dtype=np.float64)
+    """Reconstruit la composante conjuguée ('real' ou 'imag') avec Bruzzoni."""
+    w_raw = np.asarray(omega, dtype=np.float64)
+    chi_raw = np.asarray(chi, dtype=np.float64)
+
+    # Trie pour l'extrapolation asymptotique, tout en conservant w_raw pour la sortie finale.
+    order = np.argsort(w_raw)
+    w_sorted = w_raw[order]
+    chi_sorted = chi_raw[order]
+
+    # Étape 0 : extrapolation des bords avant interpolation FFT.
+    w_ext, chi_ext = _extrapolate_spectrum(w_sorted, chi_sorted, extrap_type=extrap_type)
 
     # Étape i : interpolation spline cubique sur grille linéaire uniforme de N = 2^gamma points.
-    omega_grid, chi_interp = interpolate_uniform_fft_grid(w_eval, chi_eval, gamma=gamma)
-    plot_semilog_interpolation(omega, chi, omega_grid, chi_interp, ylabel="χ'(ω)")
+    omega_grid, chi_interp = interpolate_uniform_fft_grid(w_ext, chi_ext, gamma=gamma)
+
+    ylabel = "χ'(ω)" if target == "real" else "χ''(ω)"
+    plot_semilog_interpolation(w_ext, chi_ext, omega_grid, chi_interp, ylabel=ylabel)
+
     n_points = len(omega_grid)
     half_n = n_points // 2  # Sépare la première moitié (tau > 0) et la seconde moitié (tau < 0).
 
@@ -112,15 +158,8 @@ def reconstruct_bruzzoni_fft(
     # pi * N = (2 * pi) * (N / 2) pour retrouver le facteur d'échelle 2*pi*(N/2) de l'article).
     conv_result = np.real(np.fft.ifft(modified_fft)) * (np.pi)
 
-    # Ré-interpolation sur les pulsations d'origine
-    return np.interp(w_eval, omega_grid, conv_result)# Rôle : prolonge la courbe (omega, chi) avant w_min et après w_max.
-
-
-
-from pathlib import Path  
-import matplotlib.pyplot as plt 
-from matplotlib.figure import Figure 
-import numpy as np 
+    # Étape v : ré-interpolation sur la grille d'origine `w_raw`.
+    return np.interp(w_raw, omega_grid, conv_result)
 
 
 

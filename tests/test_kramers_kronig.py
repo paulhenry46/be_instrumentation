@@ -20,9 +20,9 @@ class TestKramersKronig(unittest.TestCase):
         self.rc_cfg = RCCircuitConfig(R=1000.0, C=1e-6, num_freqs=200, f_min=0.1, f_max=1e5)
         self.spectrum = compute_spectrum(self.rc_cfg)
 
-    def test_cauchy_maclaurin_real_from_imag(self) -> None:
+    def test_cauchy_real_from_imag(self) -> None:
         """Vérifie la reconstruction de chi' (X) à partir de chi'' (Y) (Cauchy-Maclaurin)."""
-        kk_cfg = KKConfig(integration_method="cauchy_maclaurin", extrapolation="asymptotic")
+        kk_cfg = KKConfig(integration_method="cauchy", extrapolation="asymptotic")
         chi_real_rec = reconstruct_real_from_imag(self.spectrum.omega, self.spectrum.Y, kk_cfg=kk_cfg)
 
         # Évaluation sur la bande centrale (pour isoler des effets de bord extrêmes)
@@ -35,7 +35,7 @@ class TestKramersKronig(unittest.TestCase):
 
     def test_reconstruct_imag_from_real(self) -> None:
         """Vérifie la reconstruction de chi'' (Y) à partir de chi' (X) (Cauchy-Maclaurin)."""
-        kk_cfg = KKConfig(integration_method="cauchy_maclaurin", extrapolation="asymptotic")
+        kk_cfg = KKConfig(integration_method="cauchy", extrapolation="asymptotic")
         chi_imag_rec = reconstruct_imag_from_real(self.spectrum.omega, self.spectrum.X, kk_cfg=kk_cfg)
 
         mid_idx = slice(20, -20)

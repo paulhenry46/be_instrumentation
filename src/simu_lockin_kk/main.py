@@ -71,7 +71,7 @@ def run_pipeline(
 
     # 4. Vérification de Kramers-Kronig (VPC)
     print("\n[4/4] Vérification des relations de Kramers-Kronig (Valeur Principale de Cauchy)...")
-    kk_cfg = KKConfig(integration_method="cauchy_maclaurin", extrapolation="asymptotic")
+    kk_cfg = KKConfig(integration_method="cauchy", extrapolation="asymptotic")
     kk_result = analyze_kramers_kronig(spectrum, target="real", kk_cfg=kk_cfg)
 
     print("      -> Reconstruction de Re{H(ω)} à partir de Im{H(ω)} complétée.")
