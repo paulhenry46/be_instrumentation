@@ -351,5 +351,4 @@ FONCTION reconstruire_bruzzoni_fft(
 
     RETOURNER chi_reconstruit                          // forme [M], flottant
 FIN FONCTION
-
 ```
