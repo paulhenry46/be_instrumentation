@@ -15,3 +15,4 @@ time_domain.png
 02_bode_diagram.png
 03_kramers_kronig_verification.png
 *.png
+src/benchmark/__pycache__

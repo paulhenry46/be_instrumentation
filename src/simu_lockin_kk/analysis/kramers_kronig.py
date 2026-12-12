@@ -90,6 +90,7 @@ def reconstruct_real_from_imag(
         gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
         return reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma)
 
+    # Branche principale, dédiée à l'algo de base avec cauchy + trapèzes.
     # Prépare la grille d'évaluation et le spectre extrapolé pour les méthodes d'intégration directe.
     w_eval = np.asarray(omega, dtype=np.float64)
     w_int, chi_img_int = _extrapolate_spectrum(w_eval, chi_imag, extrap_type=kk_cfg.extrapolation)
