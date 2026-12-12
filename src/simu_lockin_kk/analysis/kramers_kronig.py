@@ -99,7 +99,9 @@ def reconstruct_real_from_imag(
     chi_real_rec = np.zeros_like(w_eval)
 
     # Calcule la valeur reconstruite pour chaque pulsation cible w0.
-    for i, w0 in enumerate(w_eval):
+    for i, w0 in enumerate(w_eval):# Non vectorisé car trop pénible à faire. 
+        #C'est précisément cette boucle qui donne une une complexité en au moins o(omega).
+        #Pour avoir de meilleures performances il faudrait vectoriser l'intégrale pour toutes les w0 en même temps, mais c'est pas trivial.
         if kk_cfg.integration_method == "cauchy":
             # Dénominateur w^2 - w0^2 qui s'annule lorsque w == w0 (singularité).
             diff_w2 = w_int**2 - w0**2
