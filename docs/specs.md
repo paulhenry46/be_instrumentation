@@ -4,8 +4,8 @@
 
 Ce projet a pour objectif de concevoir une suite Python modulaire et réutilisable permettant de :
 1. **Simuler la réponse physique et temporelle d'un circuit RC passe-bas** soumis à une excitation sinusoïdale ou quelconque avec injection de bruit (blanc et $1/f$).
-2. **Implémenter un amplificateur synchrone numérique (Lock-in Amplifier)** basé sur la détection sensible à la phase (PSD) et un filtrage passe-bas (LPF) pour extraire l'amplitude et la phase (ou composantes $X$ et $Y$) du signal.
-3. **Vérifier expérimentalement et théoriquement les relations de Kramers-Kronig (KK)** par intégration en Valeur Principale de Cauchy à partir du spectre mesuré (simulé ou issu de données réelles de laboratoire).
+2. **Implémenter un Lock-in Amplifier** pour extraire l'amplitude et la phase (ou composantes $X$ et $Y$) du signal.
+3. **Vérifier expérimentalement et théoriquement les relations de Kramers-Kronig (KK)** par intégration en Valeur Principale de Cauchy à partir du spectre mesuré ou par l'algo de Bruzonni.
 
 ## 2. Architecture
 ```text
@@ -18,11 +18,6 @@ simu_lockin_kk/
 │   └── index.md
 ├── notebooks/                  # Prototypage et démonstration interactive
 │   └── 01_demo_lockin_kk.ipynb
-├── tests/                      # Suite de tests automatisés (pytest)
-│   ├── __init__.py
-│   ├── test_rc_circuit.py
-│   ├── test_lockin.py
-│   └── test_kramers_kronig.py
 └── src/
     └── simu_lockin_kk/         # Package principal
         ├── __init__.py
