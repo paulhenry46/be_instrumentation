@@ -108,7 +108,7 @@ def reconstruct_bruzzoni_fft(
     chi: np.ndarray,# tableau 1D de valeurs mesurées expérimentalement
     target: Literal["real", "imag"],# dans quel sens on applique l'algo ?
     gamma: int = 14,# nombre de points,
-    extrap_type: Literal["none", "asymptotic"] = "asymptotic",# extrapoler ou pas
+    extrap_type: Literal["none", "asymptotic"] = "none",# extrapoler ou pas
 ) -> np.ndarray:
     """Reconstruit la composante conjuguée ('real' ou 'imag') avec Bruzzoni."""
     w_raw = np.asarray(omega, dtype=np.float64)
