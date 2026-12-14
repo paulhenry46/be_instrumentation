@@ -166,6 +166,7 @@ def plot_kramers_kronig_comparison(
     use_omega: bool = True,
     save_path: str | Path | None = None,
     show: bool = False,
+    hide_points: int = 0,
 ) -> Figure:
     """Génère le graphique de comparaison entre la mesure et la reconstruction Kramers-Kronig.
 
@@ -179,20 +180,39 @@ def plot_kramers_kronig_comparison(
         Chemin de sauvegarde du fichier image.
     show : bool, optional
         Si True, affiche la figure.
+    hide_points : int, optional
+        Nombre de points à masquer au début et à la fin des courbes (par défaut 0).
 
     Returns
     -------
     Figure
         Objet Figure matplotlib.
     """
+    if hide_points < 0:
+        raise ValueError("hide_points doit être supérieur ou égal à 0.")
+
+    n_points = len(result.omega)
+    if 2 * hide_points >= n_points:
+        raise ValueError(
+            f"hide_points={hide_points} masque tous les points disponibles ({n_points} points)."
+        )
+
+    # Tranche centrale exclue des extrémités (si hide_points == 0, slice(None, None) garde tout)
+    sl = slice(hide_points, -hide_points) if hide_points > 0 else slice(None, None)
+
     # KKResult stocke l'axe fréquentiel en pulsation omega (rad/s) ; convertit en Hz via omega / (2*pi)
     # si use_omega est False.
     x_data = result.omega if use_omega else result.omega / (2.0 * np.pi)
+    x_plot = x_data[sl]
     x_label = "Pulsation ω (rad/s)" if use_omega else "Fréquence f (Hz)"
 
     # Nomme explicitement la composante analysée selon que KK a reconstruit la partie réelle ("real")
     # ou la partie imaginaire ("imag").
-    target_name = "Partie Réelle χ' (X)" if result.target_component == "real" else "Partie Imaginaire χ'' (Y)"
+    target_name = (
+        "Partie Réelle χ' (X)"
+        if result.target_component == "real"
+        else "Partie Imaginaire χ'' (Y)"
+    )
 
     # Deux sous-graphiques en écart 3:1 (height_ratios=[3, 1]) : la superposition occupe 75% de la
     # hauteur et les résidus 25%, disposition classique pour l'analyse d'ajustement/reconstruction.
@@ -200,12 +220,19 @@ def plot_kramers_kronig_comparison(
         2, 1, figsize=(9, 7), sharex=True, gridspec_kw={"height_ratios": [3, 1]}, dpi=150
     )
 
-    # 1. Graphique principal : points pour l'original et trait 
+    # 1. Graphique principal : points pour l'original et trait
     # pour la reconstruction KK
-    ax_main.semilogx(x_data, result.chi_original, "o", color="#1f77b4", markersize=4, label="Mesuré / Original")
     ax_main.semilogx(
-        x_data,
-        result.chi_reconstructed,
+        x_plot,
+        result.chi_original[sl],
+        "o",
+        color="#1f77b4",
+        markersize=4,
+        label="Mesuré / Original",
+    )
+    ax_main.semilogx(
+        x_plot,
+        result.chi_reconstructed[sl],
         "-",
         color="#d62728",
         linewidth=2.0,
@@ -217,7 +244,13 @@ def plot_kramers_kronig_comparison(
     ax_main.legend(loc="best", framealpha=0.9)
 
     # Résidus, comme sur regressi
-    ax_res.semilogx(x_data, result.residuals, color="#2ca02c", linewidth=1.5, label="Résidus Δ = Orig - KK")
+    ax_res.semilogx(
+        x_plot,
+        result.residuals[sl],
+        color="#2ca02c",
+        linewidth=1.5,
+        label="Résidus Δ = Orig - KK",
+    )
     ax_res.axhline(0.0, color="black", linestyle="--", alpha=0.7)
     ax_res.set_xlabel(x_label)
     ax_res.set_ylabel("Résidus Δ")
@@ -233,8 +266,6 @@ def plot_kramers_kronig_comparison(
         plt.show()
 
     return fig
-
-
 from typing import Literal
 from simu_lockin_kk.config import KKConfig, KKResult, SpectrumData
 from simu_lockin_kk.analysis.kramers_kronig import analyze_kramers_kronig

@@ -10,7 +10,7 @@ import numpy as np
 from scipy.integrate import trapezoid 
 
 from simu_lockin_kk.config import KKConfig, KKResult, SpectrumData  # Paramètres et résultats KK
-from simu_lockin_kk.analysis.bruzo_algo import reconstruct_bruzzoni_fft, interpolate_uniform_fft_grid
+from simu_lockin_kk.analysis.bruzo_algo import reconstruct_bruzzoni_fft
 # Retour : (w_full, chi_full) étendus.
 # Pourquoi : éviter l'effet de coupure brut d'une intégrale définie sur un domaine plus large.
 def _extrapolate_spectrum(
@@ -55,6 +55,7 @@ def reconstruct_real_from_imag(
     omega: np.ndarray,
     chi_imag: np.ndarray,
     kk_cfg: KKConfig | None = None,
+    extrap_type: Literal["none", "asymptotic"] = "none",
 ) -> np.ndarray:
     r"""Reconstruit la partie réelle \chi'(\omega) à partir de la partie imaginaire \chi''(\omega).
 
@@ -88,7 +89,7 @@ def reconstruct_real_from_imag(
     # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
     if kk_cfg.integration_method == "bruzzoni_fft":
         gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
-        return reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma)
+        return reconstruct_bruzzoni_fft(omega, chi_imag, target="real", gamma=gamma, extrap_type=extrap_type)
 
     # Branche principale, dédiée à l'algo de base avec cauchy + trapèzes.
     # Prépare la grille d'évaluation et le spectre extrapolé pour les méthodes d'intégration directe.
@@ -136,6 +137,7 @@ def reconstruct_imag_from_real(
     omega: np.ndarray,
     chi_real: np.ndarray,
     kk_cfg: KKConfig | None = None,
+    extrap_type: Literal["none", "asymptotic"] = "none",
 ) -> np.ndarray:
     r"""Reconstruit la partie imaginaire \chi''(\omega) à partir de la partie réelle \chi'(\omega).
 
@@ -168,7 +170,7 @@ def reconstruct_imag_from_real(
     # Branche dédiée à l'algorithme de convolution rapide par FFT de Bruzzoni et al. (2002).
     if kk_cfg.integration_method == "bruzzoni_fft":
         gamma = 14#int(getattr(kk_cfg, "fft_gamma", 10))
-        return reconstruct_bruzzoni_fft(omega, chi_real, target="imag", gamma=gamma)
+        return reconstruct_bruzzoni_fft(omega, chi_real, target="imag", gamma=gamma, extrap_type=extrap_type)
 
     w_eval = np.asarray(omega, dtype=np.float64)
     w_int, chi_rl_int = _extrapolate_spectrum(w_eval, chi_real, extrap_type=kk_cfg.extrapolation)
@@ -208,6 +210,7 @@ def analyze_kramers_kronig(
     data: SpectrumData | tuple[np.ndarray, np.ndarray, np.ndarray],
     target: Literal["real", "imag"] = "real",
     kk_cfg: KKConfig | None = None,
+    extrap_type: Literal['none', 'asymptotic'] = "none"
 ) -> KKResult:
     """Effectue l'analyse complète de Kramers-Kronig et calcule les métriques d'erreur.
 
@@ -236,10 +239,10 @@ def analyze_kramers_kronig(
     # Lance la reconstruction selon la composante cible choisie ("real" ou "imag").
     if target == "real":
         chi_orig = chi_real
-        chi_recon = reconstruct_real_from_imag(omega, chi_imag, kk_cfg=kk_cfg)
+        chi_recon = reconstruct_real_from_imag(omega, chi_imag, kk_cfg=kk_cfg, extrap_type=extrap_type)
     elif target == "imag":
         chi_orig = chi_imag
-        chi_recon = reconstruct_imag_from_real(omega, chi_real, kk_cfg=kk_cfg)
+        chi_recon = reconstruct_imag_from_real(omega, chi_real, kk_cfg=kk_cfg, extrap_type=extrap_type)
     else:
         raise ValueError(f"Cible inconnue : {target}")
 
@@ -290,7 +293,12 @@ class KramersKronigAnalyzer:
         self,
         data: SpectrumData | tuple[np.ndarray, np.ndarray, np.ndarray],
         target: Literal["real", "imag"] = "real",
+        extrap_type: Literal['none', 'asymptotic'] = "undefined"
     ) -> KKResult:
         """Analyse complète restituant un objet KKResult."""
+        if extrap_type == 'undefined' and target == 'real' and self.config.integration_method == 'bruzzoni_fft':
+            extrap_type = 'asymptotic'
+        elif(extrap_type == 'undefined' and target == 'imag' and self.config.integration_method == 'bruzzoni_fft'):
+            extrap_type = 'none'
         # Délègue l'analyse complète à analyze_kramers_kronig avec la configuration de l'instance.
-        return analyze_kramers_kronig(data, target=target, kk_cfg=self.config)
+        return analyze_kramers_kronig(data, target=target, kk_cfg=self.config, extrap_type=extrap_type)
