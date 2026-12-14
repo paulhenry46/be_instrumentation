@@ -87,7 +87,7 @@ def benchmark_test(
     target: str = "real",
     repeats: int = 25,
     dataset_mode: str = "SIMULATED",
-    exp_csv_path: str = "../../data2.csv",
+    exp_csv_path: str = "../../data/input/data2.csv",
 ):
     kk_analyzer_bruzo = KramersKronigAnalyzer(
         KKConfig(integration_method="bruzzoni_fft", extrapolation="asymptotic")
