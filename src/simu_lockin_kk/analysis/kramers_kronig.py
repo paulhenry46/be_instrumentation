@@ -293,8 +293,12 @@ class KramersKronigAnalyzer:
         self,
         data: SpectrumData | tuple[np.ndarray, np.ndarray, np.ndarray],
         target: Literal["real", "imag"] = "real",
-        extrap_type: Literal['none', 'asymptotic'] = "none"
+        extrap_type: Literal['none', 'asymptotic'] = "undefined"
     ) -> KKResult:
         """Analyse complète restituant un objet KKResult."""
+        if extrap_type == 'undefined' and target == 'real' and self.config.integration_method == 'bruzzoni_fft':
+            extrap_type = 'asymptotic'
+        elif(extrap_type == 'undefined' and target == 'imag' and self.config.integration_method == 'bruzzoni_fft'):
+            extrap_type = 'none'
         # Délègue l'analyse complète à analyze_kramers_kronig avec la configuration de l'instance.
         return analyze_kramers_kronig(data, target=target, kk_cfg=self.config, extrap_type=extrap_type)

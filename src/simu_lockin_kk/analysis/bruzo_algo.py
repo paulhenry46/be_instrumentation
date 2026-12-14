@@ -41,7 +41,7 @@ def interpolate_uniform_fft_grid(
     n_points = 1 << gamma # astuce ;)
     w_max = float(w_src[-1])
     dw = w_max / n_points
-    omega_grid = np.arange(n_points, dtype=np.float64) * dw
+    omega_grid = np.arange(n_points, dtype=np.float64) * dw# attention premier point à 0
 
     # Spline cubique construite sur u = ln(omega). Le choix de construire sur ln(omega) et pas omega directement
     # a été fait comme tentative de résoudre des problèmes de résultat sur la reconstruction de la partie imaginaire. En effet, on observe
@@ -79,14 +79,12 @@ def _extrapolate_spectrum(
     w_min, w_max = omega[0], omega[-1]
 
     # Étend sur 2 décades sous w_min et 2 décades au-dessus de w_max en échelle logarithmique.
-    low_w = np.logspace(np.log10(w_min / 100.0), np.log10(w_min), num=30, endpoint=False)#endpoint=False pour éviter d'avoir un doublon sur w_in
+    #low_w = np.logspace(np.log10(w_min / 100.0), np.log10(w_min), num=30, endpoint=False)#endpoint=False pour éviter d'avoir un doublon sur w_in
     high_w = np.logspace(np.log10(w_max), np.log10(w_max * 100.0), num=30)[1:]
 
     if extrap_type == "asymptotic":# à l'origine il devait y avoir un mode "constant" qui ne s'est pas révélé très utile, on garde le mode asymptoc
-        # Pente linéaire pour prolonger en affine vers low_w. 
-        # Cela éviter d'avoir un résidus constant si on utilisait un modèle constant.
-        slope_low = (chi[1] - chi[0]) / (omega[1] - omega[0])
-        low_chi = chi[0] + slope_low * (low_w - w_min)# low_w = numpy array 1D donc low_chi aussi
+        # Il n'y a pas besoin d'extrapolation à faible fréquence car l'interpolation linéaire part w=0 
+        # normalement donc cela fait office d'extrpolation pour cette méthode
 
         # Décroissance haute fréquence : 1/w^2 pour un comportement positif = réel,
         # ou 1/w pour un comportement négatif=imag.
@@ -97,8 +95,8 @@ def _extrapolate_spectrum(
         return omega, chi
 
     # Assemble les trois zones (basse, ok, haute) en un seul variable full
-    w_full = np.concatenate([low_w, omega, high_w])
-    chi_full = np.concatenate([low_chi, chi, high_chi])
+    w_full = np.concatenate([omega, high_w])
+    chi_full = np.concatenate([chi, high_chi])
     return w_full, chi_full
 
 
